@@ -1,0 +1,19 @@
+# eval outputs (regenerated)
+data/results.json
+data/routing_report.md
+data/routing_matrix.csv
+data/*.json
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# promptfoo / node
+.promptfoo/
+node_modules/
+output/
+
+# os
+.DS_Store
+Thumbs.db

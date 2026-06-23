@@ -1,0 +1,485 @@
+# =============================================================================
+# Synthetic financial-services coding tasks. All data is fabricated.
+# - Python & SQL tasks are graded by EXECUTION (deterministic, gold standard).
+# - C# and test-writing tasks are graded by llm-rubric (+ structural checks),
+#   with a note in the README on upgrading C# to `dotnet test`.
+#
+# Per-task vars consumed by graders (never shown to the model):
+#   check_code     -> Python unit tests (assertions/py_check.py)
+#   schema_sql/seed_sql/expected_json/ordered -> SQL checks (assertions/sql_check.py)
+# =============================================================================
+
+# ---------- 1. business-rule / calculation (Python) --------------------------
+- description: "Loan monthly payment (amortization formula)"
+  metadata: { category: business-rule, language: python, difficulty: medium }
+  vars:
+    language: python
+    task: |
+      Implement `monthly_payment(principal: float, annual_rate: float, months: int) -> float`
+      returning the fixed monthly amortization payment, rounded to 2 decimals (cents).
+      `annual_rate` is a decimal (e.g. 0.06 for 6% APR). If the rate is 0, the payment
+      is simply principal / months.
+    context: ""
+    check_code: |
+      assert abs(monthly_payment(200000, 0.06, 360) - 1199.10) < 0.01
+      assert monthly_payment(1200, 0.0, 12) == 100.0
+      assert abs(monthly_payment(50000, 0.045, 60) - 932.15) < 0.05
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+    - type: llm-rubric
+      weight: 0
+      value: "Uses the standard amortization formula, handles the zero-rate branch, and rounds to cents."
+
+# ---------- 2. business-rule / calculation (Python) --------------------------
+- description: "Luhn checksum validation for card numbers"
+  metadata: { category: business-rule, language: python, difficulty: easy }
+  vars:
+    language: python
+    task: |
+      Implement `luhn_valid(number: str) -> bool` that returns True if the given
+      string of digits passes the Luhn checksum, else False. Assume the input
+      contains only digit characters.
+    context: ""
+    check_code: |
+      def _ref(s):
+          d = [int(c) for c in s][::-1]
+          t = 0
+          for i, x in enumerate(d):
+              if i % 2 == 1:
+                  x *= 2
+                  if x > 9:
+                      x -= 9
+              t += x
+          return t % 10 == 0
+      for n in ["4539148803436467", "79927398713", "1234567812345670",
+                "4111111111111111", "4012888888881881", "371449635398431",
+                "6011000990139424", "100000000000001", "0"]:
+          assert luhn_valid(n) == _ref(n), n
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+    - type: llm-rubric
+      weight: 0
+      value: "Correct Luhn algorithm: doubles every second digit from the right and subtracts 9 when > 9."
+
+# ---------- 3. text-to-SQL (SQL) ---------------------------------------------
+- description: "Settled debit totals per account in 2025 over a threshold"
+  metadata: { category: text-to-sql, language: sql, difficulty: medium }
+  vars:
+    language: sql
+    task: |
+      Write a single SQL SELECT for SQLite. Return each account_id and its total
+      settled debit amount for calendar year 2025, including only accounts whose
+      total exceeds 10000, ordered by the total in descending order.
+      A transaction counts when direction = 'debit' AND status = 'settled' AND the
+      txn_date (format 'YYYY-MM-DD') falls in year 2025.
+    context: |
+      Schema:
+        accounts(account_id INTEGER, name TEXT, status TEXT)
+        transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                     direction TEXT, status TEXT, txn_date TEXT)
+    schema_sql: |
+      CREATE TABLE accounts(account_id INTEGER, name TEXT, status TEXT);
+      CREATE TABLE transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                                direction TEXT, status TEXT, txn_date TEXT);
+    seed_sql: |
+      INSERT INTO accounts VALUES (1,'Acme','active'),(2,'Beta','active'),
+                                  (3,'Gamma','active'),(4,'Delta','active');
+      INSERT INTO transactions VALUES
+        (1,1,5000,'debit','settled','2025-01-10'),
+        (2,1,3000,'debit','settled','2025-03-05'),
+        (3,1,9999,'debit','pending','2025-04-01'),
+        (4,2,4000,'debit','settled','2025-02-01'),
+        (5,2,4000,'debit','settled','2025-06-01'),
+        (6,3,20000,'debit','settled','2024-12-31'),
+        (7,3,15000,'debit','settled','2025-12-01'),
+        (8,4,50000,'credit','settled','2025-05-05'),
+        (9,1,3000,'debit','settled','2025-07-07');
+    expected_json: "[[3, 15000.0], [1, 11000.0]]"
+    ordered: "true"
+  assert:
+    - type: python
+      value: file://assertions/sql_check.py
+
+# ---------- 4. text-to-SQL (SQL) ---------------------------------------------
+- description: "Detect duplicate transactions (same account, amount, date)"
+  metadata: { category: text-to-sql, language: sql, difficulty: medium }
+  vars:
+    language: sql
+    task: |
+      Write a single SQL SELECT for SQLite that finds potential duplicate
+      transactions: groups that share the same account_id, amount, and txn_date
+      and occur more than once. Return account_id, amount, txn_date, and the count
+      of rows in the group, ordered by the duplicate count DESCENDING, then
+      account_id ascending.
+    context: |
+      Schema:
+        transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                     direction TEXT, status TEXT, txn_date TEXT)
+    schema_sql: |
+      CREATE TABLE transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                                direction TEXT, status TEXT, txn_date TEXT);
+    seed_sql: |
+      INSERT INTO transactions VALUES
+        (1,1,100.0,'debit','settled','2025-01-01'),
+        (2,1,100.0,'debit','settled','2025-01-01'),
+        (3,1,100.0,'debit','settled','2025-01-02'),
+        (4,2,250.0,'credit','settled','2025-02-02'),
+        (5,2,250.0,'credit','settled','2025-02-02'),
+        (6,2,250.0,'credit','settled','2025-02-02'),
+        (7,3,99.0,'debit','settled','2025-03-03');
+    expected_json: '[[2, 250.0, "2025-02-02", 3], [1, 100.0, "2025-01-01", 2]]'
+    ordered: "true"
+  assert:
+    - type: python
+      value: file://assertions/sql_check.py
+
+# ---------- 5. pandas / data analytics (Python, stdlib) ----------------------
+- description: "Reconcile internal ledger against bank statement"
+  metadata: { category: data-analytics, language: python, difficulty: medium }
+  vars:
+    language: python
+    task: |
+      Implement `reconcile(internal, bank)` using only the Python standard library.
+      Each argument is a list of dicts shaped {"ref": str, "amount": float}.
+      Return a dict with these keys, each a list of refs sorted ascending:
+        "matched"             - refs in both with equal amount
+        "amount_mismatch"     - refs in both but with different amounts
+        "missing_in_bank"     - refs only in internal
+        "missing_in_internal" - refs only in bank
+    context: ""
+    check_code: |
+      internal = [{"ref": "A", "amount": 100.0}, {"ref": "B", "amount": 50.0}, {"ref": "C", "amount": 75.0}]
+      bank = [{"ref": "A", "amount": 100.0}, {"ref": "B", "amount": 55.0}, {"ref": "D", "amount": 10.0}]
+      r = reconcile(internal, bank)
+      assert r["matched"] == ["A"], r
+      assert r["amount_mismatch"] == ["B"], r
+      assert r["missing_in_bank"] == ["C"], r
+      assert r["missing_in_internal"] == ["D"], r
+      empty = reconcile([], [])
+      assert empty == {"matched": [], "amount_mismatch": [], "missing_in_bank": [], "missing_in_internal": []}, empty
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+    - type: llm-rubric
+      weight: 0
+      value: "Correctly partitions refs into the four buckets and sorts each list ascending."
+
+# ---------- 6. repo bug-fix (Python) -----------------------------------------
+- description: "Bug-fix: proration must round to cents, not whole dollars"
+  metadata: { category: bug-fix, language: python, difficulty: easy }
+  vars:
+    language: python
+    task: |
+      The function below is meant to prorate a monthly fee for the active days and
+      round to the nearest cent, but it rounds to whole dollars. Fix the bug.
+      Keep the exact signature.
+    context: |
+      ```python
+      def prorated_charge(monthly_fee, days_active, days_in_month):
+          # Should return the fee prorated for active days, rounded to cents.
+          return round(monthly_fee / days_in_month * days_active)
+      ```
+    check_code: |
+      assert prorated_charge(30.0, 10, 30) == 10.0
+      assert prorated_charge(31.0, 15, 30) == 15.5
+      assert prorated_charge(100.0, 1, 31) == 3.23
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+
+# ---------- 7. feature add (Python) ------------------------------------------
+- description: "Feature: add a new top fee tier above 100000"
+  metadata: { category: feature-add, language: python, difficulty: easy }
+  vars:
+    language: python
+    task: |
+      Extend the tiered fee function with a new top tier: amounts strictly greater
+      than 100000 are charged 0.1%. Keep all existing tiers and behavior unchanged,
+      preserve the signature, and keep rounding to cents.
+    context: |
+      ```python
+      def transaction_fee(amount):
+          # Tiered fee: <=1000 -> 1% ; <=10000 -> 0.5% ; else 0.25%
+          if amount <= 1000:
+              return round(amount * 0.01, 2)
+          elif amount <= 10000:
+              return round(amount * 0.005, 2)
+          else:
+              return round(amount * 0.0025, 2)
+      ```
+    check_code: |
+      assert transaction_fee(500) == 5.0
+      assert transaction_fee(5000) == 25.0
+      assert transaction_fee(50000) == 125.0
+      assert transaction_fee(100000) == 250.0   # boundary: not > 100000
+      assert transaction_fee(200000) == 200.0   # new 0.1% tier
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+
+# ---------- 8. refactor (Python) ---------------------------------------------
+- description: "Refactor nested conditionals to a clean mapping, behavior preserved"
+  metadata: { category: refactor, language: python, difficulty: easy }
+  vars:
+    language: python
+    task: |
+      Refactor `settlement_state` to be cleaner (for example a dict lookup) WITHOUT
+      changing its behavior for any input. Preserve the signature.
+    context: |
+      ```python
+      def settlement_state(s):
+          if s == 0:
+              return "pending"
+          else:
+              if s == 1:
+                  return "cleared"
+              else:
+                  if s == 2:
+                      return "failed"
+                  else:
+                      return "unknown"
+      ```
+    check_code: |
+      for s, exp in [(0, "pending"), (1, "cleared"), (2, "failed"),
+                     (3, "unknown"), (-1, "unknown"), (99, "unknown")]:
+          assert settlement_state(s) == exp, (s, settlement_state(s))
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+    - type: llm-rubric
+      weight: 0
+      value: "Replaces the nested if/else with a clean mapping or equivalent, preserving all outputs."
+
+# ---------- 9. test writing (Python, rubric) ---------------------------------
+- description: "Write pytest tests for monthly_payment"
+  metadata: { category: test-writing, language: python, difficulty: medium }
+  vars:
+    language: python
+    task: |
+      Write pytest unit tests for the function below. Cover a normal amortization
+      case, the zero interest-rate case, and at least one edge case. Use approximate
+      comparison for floating-point amounts.
+    context: |
+      ```python
+      def monthly_payment(principal, annual_rate, months):
+          r = annual_rate / 12
+          if r == 0:
+              return round(principal / months, 2)
+          return round(principal * r / (1 - (1 + r) ** -months), 2)
+      ```
+  assert:
+    - type: contains
+      value: "def test_"
+    - type: icontains
+      value: "assert"
+    - type: llm-rubric
+      value: "Contains pytest test functions referencing monthly_payment, including a zero-rate case, a normal amortization case, and an edge case, using approximate float comparison."
+
+# ---------- 10. API / tool integration (Python) ------------------------------
+- description: "Implement place_limit_order with validation and correct client call"
+  metadata: { category: api-integration, language: python, difficulty: medium }
+  vars:
+    language: python
+    task: |
+      Implement `place_limit_order(client, symbol, side, qty, limit_price)`:
+        - `side` must be 'buy' or 'sell', else raise ValueError.
+        - `qty` must be a positive int (bool is not allowed), else raise ValueError.
+        - Build order = {'symbol': symbol, 'side': side, 'qty': qty,
+                         'limit_price': limit_price, 'type': 'limit'}.
+        - Call client.submit(order) exactly once and return its result.
+        - Do not catch exceptions raised by client.submit.
+    context: |
+      The client exposes: client.submit(order: dict) -> str   # returns an order id
+    check_code: |
+      class Fake:
+          def __init__(self):
+              self.calls = []
+          def submit(self, order):
+              self.calls.append(order)
+              return "OID-1"
+      c = Fake()
+      res = place_limit_order(c, "ACME", "buy", 10, 50.25)
+      assert res == "OID-1"
+      assert c.calls == [{"symbol": "ACME", "side": "buy", "qty": 10, "limit_price": 50.25, "type": "limit"}]
+      for bad in [lambda: place_limit_order(c, "ACME", "hold", 10, 50.25),
+                  lambda: place_limit_order(c, "ACME", "buy", 0, 50.25),
+                  lambda: place_limit_order(c, "ACME", "buy", -1, 50.25),
+                  lambda: place_limit_order(c, "ACME", "buy", True, 50.25)]:
+          try:
+              bad()
+              assert False, "expected ValueError"
+          except ValueError:
+              pass
+      assert len(c.calls) == 1
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+
+# ---------- 11. business-rule (C#) -------------------------------------------
+- description: "C#: MonthlyPayment with zero-rate handling and cent rounding"
+  metadata: { category: business-rule-cs, language: csharp, difficulty: medium }
+  vars:
+    language: csharp
+    task: |
+      Implement a C# method:
+        public static decimal MonthlyPayment(decimal principal, decimal annualRate, int months)
+      Return the fixed monthly amortization payment, rounded to 2 decimals using
+      MidpointRounding.AwayFromZero. If annualRate is 0, return principal / months.
+      Use only the System namespace.
+    context: ""
+  assert:
+    - type: icontains
+      value: "MonthlyPayment"
+    - type: icontains
+      value: "decimal"
+    - type: llm-rubric
+      value: "Correct C#: amortization formula, zero-rate branch returns principal/months, rounds to 2 decimals AwayFromZero, signature matches exactly."
+
+# ---------- 12. feature add (C#) ---------------------------------------------
+- description: "C#: add input validation to MonthlyPayment"
+  metadata: { category: feature-add-cs, language: csharp, difficulty: easy }
+  vars:
+    language: csharp
+    task: |
+      Extend the C# method `MonthlyPayment(decimal principal, decimal annualRate, int months)`
+      to validate inputs: throw ArgumentOutOfRangeException when principal < 0 or
+      when months <= 0. Keep the existing calculation behavior otherwise.
+    context: ""
+  assert:
+    - type: icontains
+      value: "ArgumentOutOfRangeException"
+    - type: llm-rubric
+      value: "Throws ArgumentOutOfRangeException for principal < 0 and months <= 0, and otherwise preserves the amortization calculation."
+
+# =============================================================================
+# HARDER, DELIBERATELY DISCRIMINATING TASKS
+# These exist to create separation between models/thinking levels. If even
+# haiku-nothink passes everything above, these reveal where you actually need
+# Sonnet/Opus or more thinking. All are execution-graded.
+# =============================================================================
+
+# ---------- 13. business-rule: decimal rounding trap (Python) ----------------
+- description: "Half-away-from-zero rounding that survives binary float error"
+  metadata: { category: business-rule, language: python, difficulty: hard }
+  vars:
+    language: python
+    task: |
+      Implement `round_half_up(x: float, ndigits: int) -> float` that rounds x to
+      ndigits decimal places using HALF-AWAY-FROM-ZERO rounding, and is correct for
+      decimal values that binary floating point represents imprecisely. For example
+      round_half_up(2.675, 2) must be 2.68 (Python's built-in round gives 2.67), and
+      round_half_up(1.005, 2) must be 1.01. Return a float.
+    context: ""
+    check_code: |
+      from decimal import Decimal, ROUND_HALF_UP
+      def _ref(x, n):
+          q = Decimal(1).scaleb(-n)
+          return float(Decimal(str(x)).quantize(q, rounding=ROUND_HALF_UP))
+      for x, n in [(2.675, 2), (1.005, 2), (0.5, 0), (2.5, 0), (-2.5, 0),
+                   (1.2345, 3), (0.125, 2), (-0.125, 2), (10.0, 2), (0.001, 2)]:
+          assert round_half_up(x, n) == _ref(x, n), (x, n, round_half_up(x, n), _ref(x, n))
+  assert:
+    - type: python
+      value: file://assertions/py_check.py
+
+# ---------- 14. text-to-SQL: running balance via window function -------------
+- description: "Running signed balance per account using a window function"
+  metadata: { category: text-to-sql, language: sql, difficulty: hard }
+  vars:
+    language: sql
+    task: |
+      Write a single SQL SELECT for SQLite. For account_id = 1 only, return txn_date
+      and the running balance (cumulative sum) of signed amounts ordered by txn_date
+      then txn_id ascending. A 'debit' adds +amount; a 'credit' adds -amount. Return
+      txn_date and the running balance, ordered by txn_date then txn_id.
+    context: |
+      Schema:
+        transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                     direction TEXT, status TEXT, txn_date TEXT)
+    schema_sql: |
+      CREATE TABLE transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                                direction TEXT, status TEXT, txn_date TEXT);
+    seed_sql: |
+      INSERT INTO transactions VALUES
+        (1,1,100.0,'debit','settled','2025-01-01'),
+        (2,1,50.0,'credit','settled','2025-01-02'),
+        (3,1,30.0,'debit','settled','2025-01-03'),
+        (4,2,999.0,'debit','settled','2025-01-01');
+    expected_json: '[["2025-01-01", 100.0], ["2025-01-02", 50.0], ["2025-01-03", 80.0]]'
+    ordered: "true"
+  assert:
+    - type: python
+      value: file://assertions/sql_check.py
+
+# ---------- 15. text-to-SQL: anti-join with NULL/date traps -------------------
+- description: "Accounts with NO settled debit in 2025 (anti-join)"
+  metadata: { category: text-to-sql, language: sql, difficulty: hard }
+  vars:
+    language: sql
+    task: |
+      Write a single SQL SELECT for SQLite. Return account_id and name of every
+      account that has NO settled debit transaction in calendar year 2025 (a
+      qualifying transaction has direction='debit', status='settled', and txn_date
+      in 2025). Accounts with no transactions at all must be included. Order by
+      account_id ascending.
+    context: |
+      Schema:
+        accounts(account_id INTEGER, name TEXT, status TEXT)
+        transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                     direction TEXT, status TEXT, txn_date TEXT)
+    schema_sql: |
+      CREATE TABLE accounts(account_id INTEGER, name TEXT, status TEXT);
+      CREATE TABLE transactions(txn_id INTEGER, account_id INTEGER, amount REAL,
+                                direction TEXT, status TEXT, txn_date TEXT);
+    seed_sql: |
+      INSERT INTO accounts VALUES (1,'Acme','active'),(2,'Beta','active'),
+                                  (3,'Gamma','active'),(4,'Delta','active');
+      INSERT INTO transactions VALUES
+        (1,1,100.0,'debit','settled','2025-05-05'),
+        (2,2,100.0,'debit','pending','2025-05-05'),
+        (3,3,100.0,'debit','settled','2024-05-05');
+    expected_json: '[[2, "Beta"], [3, "Gamma"], [4, "Delta"]]'
+    ordered: "true"
+  assert:
+    - type: python
+      value: file://assertions/sql_check.py
+
+# ---------- 16. business-rule: idempotent settlement state machine (Python) ---
+- description: "Payment state machine with idempotency and invalid-transition errors"
+  metadata: { category: business-rule, language: python, difficulty: hard }
+  vars:
+    language: python
+    task: |
+      Implement `apply_event(state: str, event: dict) -> str` for a payment lifecycle
+      with ordered states: 'created' -> 'authorized' -> 'captured' -> 'settled'.
+      Event types map to a target state: 'authorize'->'authorized',
+      'capture'->'captured', 'settle'->'settled'. Rules:
+        - If the event advances exactly one step forward, return the new state.
+        - If the event's target is the current state or earlier, it is idempotent:
+          return the current state unchanged (no error).
+        - If the event would skip a step (jump more than one forward), raise ValueError.
+        - An unknown event type raises ValueError.
+    context: ""
+    check_code: |
+      assert apply_event('created', {'type': 'authorize'}) == 'authorized'
+      assert apply_event('authorized', {'type': 'capture'}) == 'captured'
+      assert apply_event('captured', {'type': 'settle'}) == 'settled'
+      assert apply_event('authorized', {'type': 'authorize'}) == 'authorized'
+      assert apply_event('captured', {'type': 'authorize'}) == 'captured'
+      assert apply_event('settled', {'type': 'capture'}) == 'settled'
+      for st, ev in [('created', 'capture'), ('created', 'settle'), ('authorized', 'settle')]:
+          try:
+              apply_event(st, {'type': ev})
+              assert False, (st, ev)
+          except ValueError:
+              pass
+      try:
+          apply_event('created', {'type': 'refund'})
+          assert False
+      except ValueError:
+          pass
+  assert:
+    - type: python
+      value: file://assertions/py_check.py

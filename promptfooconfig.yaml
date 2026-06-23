@@ -1,0 +1,136 @@
+# =============================================================================
+# Financial-services coding model-routing eval
+# -----------------------------------------------------------------------------
+# Goal: find the cheapest Claude model + thinking level that reliably passes each
+#       *category* of coding task -> a routing policy.
+#
+# Grading = deterministic execution (Python/SQL/C#) + llm-rubric quality.
+#
+# Auth: reuses your local Claude Code session (apiKeyRequired: false). Run
+#       `claude /login` first if promptfoo reports an expired credential.
+#
+# Run:  promptfoo eval --repeat 3 -o data/results.json   # repeats reduce noise
+#       promptfoo view
+#       python scripts/routing_report.py
+#
+# IMPORTANT - thinking levels differ by model (verified against promptfoo source):
+#   * Haiku 4.5 / Sonnet 4.6  -> honor manual `budget_tokens` (off / 4k / 16k)
+#     and require temperature: 1 when thinking is enabled.
+#   * Opus 4.7 / 4.8          -> promptfoo converts ANY enabled thinking to
+#     `adaptive` (budget_tokens is ignored) and OMITS temperature/top_p/top_k
+#     (pinning them returns HTTP 400). So Opus uses: off / adaptive / adaptive+
+#     high-effort, NOT token budgets. Do not read Opus rows as budget sweeps.
+# =============================================================================
+
+description: Fin-services coding model routing (Haiku/Sonnet/Opus x thinking)
+
+# Pricing overrides feed promptfoo's cost column. VERIFY current per-MTok prices
+# at https://www.anthropic.com/pricing (inputCost/outputCost are per single token).
+x-pricing:
+  haiku: &haiku_cost   { inputCost: 0.000001, outputCost: 0.000005 }   # ~$1 / $5  per MTok (PLACEHOLDER)
+  sonnet: &sonnet_cost { inputCost: 0.000003, outputCost: 0.000015 }   # ~$3 / $15 per MTok (PLACEHOLDER)
+  opus: &opus_cost     { inputCost: 0.000005, outputCost: 0.000025 }   # ~$5 / $25 per MTok (PLACEHOLDER)
+
+x-auth: &auth
+  apiKeyRequired: false        # reuse local Claude Code OAuth session
+
+providers:
+  # ------------- Haiku 4.5 (budget-based thinking) -------------
+  - id: anthropic:messages:claude-haiku-4-5
+    label: haiku-nothink
+    config:
+      <<: [*auth, *haiku_cost]
+      temperature: 0
+      max_tokens: 8000
+      thinking: { type: disabled }
+  - id: anthropic:messages:claude-haiku-4-5
+    label: haiku-think4k
+    config:
+      <<: [*auth, *haiku_cost]
+      temperature: 1
+      max_tokens: 16000
+      showThinking: false
+      thinking: { type: enabled, budget_tokens: 4000 }
+  - id: anthropic:messages:claude-haiku-4-5
+    label: haiku-think16k
+    config:
+      <<: [*auth, *haiku_cost]
+      temperature: 1
+      max_tokens: 24000
+      stream: true              # required when max_tokens > 21333
+      showThinking: false
+      thinking: { type: enabled, budget_tokens: 16000 }
+
+  # ------------- Sonnet 4.6 (budget-based thinking) -------------
+  - id: anthropic:messages:claude-sonnet-4-6
+    label: sonnet-nothink
+    config:
+      <<: [*auth, *sonnet_cost]
+      temperature: 0
+      max_tokens: 8000
+      thinking: { type: disabled }
+  - id: anthropic:messages:claude-sonnet-4-6
+    label: sonnet-think4k
+    config:
+      <<: [*auth, *sonnet_cost]
+      temperature: 1
+      max_tokens: 16000
+      showThinking: false
+      thinking: { type: enabled, budget_tokens: 4000 }
+  - id: anthropic:messages:claude-sonnet-4-6
+    label: sonnet-think16k
+    config:
+      <<: [*auth, *sonnet_cost]
+      temperature: 1
+      max_tokens: 24000
+      stream: true
+      showThinking: false
+      thinking: { type: enabled, budget_tokens: 16000 }
+
+  # ------------- Opus 4.8 (adaptive thinking; budget NOT controllable) -------------
+  # temperature is intentionally omitted (Opus 4.7/4.8 reject pinned sampling params).
+  - id: anthropic:messages:claude-opus-4-8
+    label: opus-nothink
+    config:
+      <<: [*auth, *opus_cost]
+      max_tokens: 8000
+      thinking: { type: disabled }
+  - id: anthropic:messages:claude-opus-4-8
+    label: opus-adaptive
+    config:
+      <<: [*auth, *opus_cost]
+      max_tokens: 24000
+      stream: true
+      showThinking: false
+      thinking: { type: enabled }      # promptfoo sends this as adaptive
+  - id: anthropic:messages:claude-opus-4-8
+    label: opus-adaptive-hi
+    config:
+      <<: [*auth, *opus_cost]
+      max_tokens: 24000
+      stream: true
+      showThinking: false
+      effort: high                     # push deeper thinking (budget-equivalent lever for Opus 4.x)
+      thinking: { type: enabled }
+
+prompts:
+  - file://prompts/coding.json
+
+tests: file://tests/tasks.yaml
+
+# --- Defaults applied to every test case -------------------------------------
+defaultTest:
+  options:
+    # Grader for llm-rubric assertions. Full provider object so it ALSO uses the
+    # Claude Code OAuth session (a bare string would not inherit apiKeyRequired).
+    provider:
+      id: anthropic:messages:claude-sonnet-4-6
+      config:
+        <<: [*auth, *sonnet_cost]
+        temperature: 0
+        max_tokens: 4000
+        thinking: { type: disabled }
+  # NOTE: latency and cost are intentionally NOT defaultTest assertions. In
+  # promptfoo, a failing assertion sets the test's failedReason even at weight 0
+  # (so a slow/expensive-but-correct answer would be marked FAILED). The routing
+  # report derives latency (latencyMs) and cost from each result row instead.
